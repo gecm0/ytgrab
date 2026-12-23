@@ -19,16 +19,19 @@ const PORT: u16 = 47321;
 // Origin, so it is the only check needed while the server can do no more than queue YouTube URLs.
 const EXTENSION_ORIGIN: &str = "chrome-extension://nmiolemafidjgnibgjgjooceilfpdoaf";
 const MAX_BODY: usize = 1 << 20; // cookies for youtube.com fit easily in 1 MB
-// Same codecs in every file: VP9 video + Opus audio in MKV. Without Opus, take the best non-webm
-// audio (AAC on YouTube); MERGE_ARGS then converts only that audio to Opus.
+// Best video whatever its codec, because YouTube can cap any one codec at a low resolution. At equal
+// quality yt-dlp prefers AV1, then VP9, then H.264. Audio is Opus; without it, take the best non-webm
+// audio (AAC on YouTube) and MERGE_ARGS converts only that audio to Opus. "bv*" and the final "b"
+// also accept files that already hold video and audio, sometimes all YouTube offers.
 // ponytail: non-webm because the container is what tells the two cases apart (see MERGE_ARGS);
 // a webm audio that is not Opus (Vorbis, gone from YouTube) would be remuxed unconverted.
-const FORMAT: &str = "bv[vcodec~='^(vp9|vp09)']+ba[acodec=opus]/bv[vcodec~='^(vp9|vp09)']+ba[ext!=webm]";
-// VP9 + Opus fits webm, so yt-dlp merges it there; anything else falls to mp4. The remuxer then
+const FORMAT: &str = "bv*+ba[acodec=opus]/bv*+ba[ext!=webm]/b";
+// AV1 or VP9 + Opus fits webm, so yt-dlp merges it there; anything else falls to mp4. The remuxer then
 // copies webm into mkv untouched, and the convertor turns mp4 into mkv, copying the video and
 // encoding the audio to Opus. 160k is a bit above YouTube's own Opus (about 130-160k), so a second
-// lossy pass from AAC costs little. A plain "mkv" (not "webm>mkv") also tells yt-dlp the final
-// extension, so a file already downloaded is found and skipped, as before.
+// lossy pass from AAC costs little. H.264 + Opus also lands in mp4 and gets that pass. A plain "mkv"
+// (not "webm>mkv") also tells yt-dlp the final extension, so a file already downloaded is found and
+// skipped, as before.
 const MERGE_ARGS: [&str; 8] = [
     "--merge-output-format",
     "webm/mp4",
@@ -416,7 +419,7 @@ fn explain(stderr: &str) -> String {
     } else if has(&["video unavailable", "video is unavailable", "has been removed", "not available in your country"]) {
         "This video is unavailable (removed, blocked or not available in your country)."
     } else if has(&["requested format is not available"]) {
-        "This video has no VP9 version, which ytgrab needs."
+        "YouTube offered no video ytgrab can download. Restart ytgrab to update yt-dlp, then Retry."
     } else if has(&["http error 403"]) {
         // Before the network branch: "Unable to download webpage: HTTP Error 403" is not a network problem.
         "YouTube refused the download (HTTP 403). Restart ytgrab to update yt-dlp, then Retry."
@@ -1289,7 +1292,7 @@ mod tests {
             ("ERROR: [youtube] x: Private video. Sign in if you've been granted access to this video", "private"),
             (
                 "ERROR: [youtube] 8YzunYUBQsg: Requested format is not available. Use --list-formats for a list of available formats",
-                "VP9",
+                "no video ytgrab can download",
             ),
             ("ERROR: unable to open for writing: [Errno 13] Permission denied: '/tmp/ro/a.webm.part'", "No permission"),
             ("ERROR: unable to write data: [Errno 28] No space left on device", "disk is full"),
